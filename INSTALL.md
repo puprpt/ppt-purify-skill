@@ -1,0 +1,45 @@
+# 安装与使用
+
+## 放入 VS Code 项目
+
+把整个 `ppt-summary-mindmap` 文件夹放到下列目录之一：
+
+```text
+GitHub Copilot Agent Skills：.github/skills/ppt-summary-mindmap/
+Codex 项目技能：              .codex/skills/ppt-summary-mindmap/
+Claude Code 项目技能：        .claude/skills/ppt-summary-mindmap/
+```
+
+如果希望 Codex 在所有项目中都能使用：
+
+```text
+%USERPROFILE%\.codex\skills\ppt-summary-mindmap\
+```
+
+复制后重启或重新加载 VS Code 窗口。
+
+## 安装 Python 依赖
+
+在 Skill 文件夹中运行：
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+检查脚本是否可运行：
+
+```powershell
+python scripts\extract_pptx.py --help
+python scripts\validate_analysis.py --help
+python scripts\build_deliverables.py --help
+```
+
+## 调用方式
+
+```text
+使用 $ppt-summary-mindmap 处理 C:\path\deck.pptx。
+生成详细、准确、中文的 Word 总结和清晰美观的思维导图。
+保留原始数字和统计口径，所有结论标注来源页，并校验是否覆盖全部幻灯片。
+```
+
+Skill 会先提取逐页证据，再生成结构化分析，最后输出 Word 和多种格式的思维导图。
