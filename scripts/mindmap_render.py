@@ -147,6 +147,7 @@ class NodeBox:
     data: dict[str, Any]
     depth: int
     branch_index: int | None
+    side: str
     parent_id: str | None
     ancestor_ids: list[str]
     label_lines: list[str]
@@ -172,6 +173,7 @@ def make_node(
     counter: list[int],
     *,
     branch_index: int | None = None,
+    side: str = "root",
     parent_id: str | None = None,
     ancestor_ids: list[str] | None = None,
 ) -> NodeBox:
@@ -188,14 +190,14 @@ def make_node(
     source_text = format_source_pages(data.get("source_slides"))
 
     if depth == 0:
-        label_lines = clipped_lines(label, 24, 3)
-        width = 380.0
-    elif depth == 1:
-        label_lines = clipped_lines(label, 20, 2)
+        label_lines = clipped_lines(label, 21, 3)
         width = 330.0
+    elif depth == 1:
+        label_lines = clipped_lines(label, 18, 2)
+        width = 290.0
     else:
-        label_lines = clipped_lines(label, 20, 3)
-        width = 350.0
+        label_lines = clipped_lines(label, 18, 3)
+        width = 315.0
     note_lines = clipped_lines(note, 34, 2) if note else []
 
     label_line_height = 26 if depth == 0 else 23 if depth == 1 else 21
@@ -212,6 +214,7 @@ def make_node(
         data=data,
         depth=depth,
         branch_index=branch_index,
+        side=side,
         parent_id=parent_id,
         ancestor_ids=list(ancestor_ids or []),
         label_lines=label_lines,
@@ -228,6 +231,7 @@ def make_node(
                 depth + 1,
                 counter,
                 branch_index=branch_index,
+                side=side,
                 parent_id=node_id,
                 ancestor_ids=node.ancestor_ids + [node_id],
             )
@@ -281,22 +285,41 @@ def compute_subtree(node: NodeBox, vertical_gap: float = 22.0) -> float:
     return subtree_height
 
 
+def leaf_count(node: NodeBox) -> int:
+    if not node.children:
+        return 1
+    return sum(leaf_count(child) for child in node.children)
+
+
+def assign_side(node: NodeBox, side: str) -> None:
+    node.side = side
+    for child in node.children:
+        assign_side(child, side)
+
+
 def place_subtree(
     node: NodeBox,
     x: float,
     subtree_top: float,
     horizontal_gap: float,
+    direction: int,
 ) -> list[NodeBox]:
     node.x = x
     node.y = subtree_top + node.local_center - node.height / 2
     boxes = [node]
     for child, child_offset in zip(node.children, node.child_offsets):
+        child_x = (
+            x + node.width + horizontal_gap
+            if direction > 0
+            else x - horizontal_gap - child.width
+        )
         boxes.extend(
             place_subtree(
                 child,
-                x + node.width + horizontal_gap,
+                child_x,
                 subtree_top + child_offset,
                 horizontal_gap,
+                direction,
             )
         )
     return boxes
@@ -305,10 +328,57 @@ def place_subtree(
 def build_layout(analysis: dict[str, Any]) -> tuple[NodeBox, list[NodeBox], float, float]:
     mindmap = analysis.get("mindmap", {})
     root = make_node(mindmap, 0, [0, 0])
-    compute_subtree(root)
-    horizontal_gap = 108.0
-    padding = 58.0
-    boxes = place_subtree(root, padding, padding, horizontal_gap)
+    horizontal_gap = 70.0
+    vertical_gap = 20.0
+    padding = 46.0
+
+    sides: dict[str, list[NodeBox]] = {"right": [], "left": []}
+    side_weights = {"right": 0, "left": 0}
+    for branch in sorted(root.children, key=leaf_count, reverse=True):
+        chosen = "right" if side_weights["right"] <= side_weights["left"] else "left"
+        assign_side(branch, chosen)
+        sides[chosen].append(branch)
+        side_weights[chosen] += leaf_count(branch)
+
+    for branch in root.children:
+        compute_subtree(branch, vertical_gap)
+
+    totals = {
+        side: sum(branch.subtree_height for branch in branches)
+        + vertical_gap * max(0, len(branches) - 1)
+        for side, branches in sides.items()
+    }
+    max_span = max(root.height, totals["right"], totals["left"])
+    root_center_y = padding + max_span / 2
+    root.x = 0.0
+    root.y = root_center_y - root.height / 2
+
+    boxes = [root]
+    for side, direction in (("right", 1), ("left", -1)):
+        branches = sides[side]
+        top = root_center_y - totals[side] / 2
+        offset = 0.0
+        for branch in branches:
+            branch_x = (
+                root.x + root.width + horizontal_gap
+                if direction > 0
+                else root.x - horizontal_gap - branch.width
+            )
+            boxes.extend(
+                place_subtree(
+                    branch,
+                    branch_x,
+                    top + offset,
+                    horizontal_gap,
+                    direction,
+                )
+            )
+            offset += branch.subtree_height + vertical_gap
+
+    min_x = min(box.x for box in boxes)
+    shift_x = padding - min_x
+    for box in boxes:
+        box.x += shift_x
     max_x = max(box.x + box.width for box in boxes)
     max_y = max(box.y + box.height for box in boxes)
     return root, boxes, max_x + padding, max_y + padding
@@ -366,17 +436,19 @@ def render_svg(root: NodeBox, boxes: list[NodeBox], width: float, height: float)
     for parent in boxes:
         for child in parent.children:
             palette = node_style(child)
-            x1 = parent.x + parent.width
+            goes_left = child.x < parent.x
+            x1 = parent.x if goes_left else parent.x + parent.width
             y1 = parent.center_y
-            x2 = child.x
+            x2 = child.x + child.width if goes_left else child.x
             y2 = child.center_y
-            control = max(38.0, (x2 - x1) * 0.48)
+            control = max(38.0, abs(x2 - x1) * 0.48)
+            control_offset = -control if goes_left else control
             edge_parts.append(
                 f'<path class="edge branch-{child.branch_index}" '
                 f'data-source="{parent.node_id}" data-target="{child.node_id}" '
                 f'data-ancestors="{esc(" ".join(child.ancestor_ids))}" '
-                f'd="M {x1:.1f} {y1:.1f} C {x1 + control:.1f} {y1:.1f}, '
-                f'{x2 - control:.1f} {y2:.1f}, {x2:.1f} {y2:.1f}" '
+                f'd="M {x1:.1f} {y1:.1f} C {x1 + control_offset:.1f} {y1:.1f}, '
+                f'{x2 - control_offset:.1f} {y2:.1f}, {x2:.1f} {y2:.1f}" '
                 f'stroke="{palette["accent"]}" />'
             )
 
@@ -395,6 +467,7 @@ def render_svg(root: NodeBox, boxes: list[NodeBox], width: float, height: float)
             f'data-parent-id="{esc(box.parent_id or "")}" '
             f'data-ancestors="{esc(" ".join(box.ancestor_ids))}" '
             f'data-branch="{box.branch_index if box.branch_index is not None else "root"}" '
+            f'data-side="{box.side}" '
             f'data-depth="{box.depth}" data-x="{box.x:.1f}" data-y="{box.y:.1f}" '
             f'data-width="{box.width:.1f}" data-height="{box.height:.1f}">'
             f"<title>{esc(tooltip)}</title>"
@@ -453,11 +526,12 @@ def render_svg(root: NodeBox, boxes: list[NodeBox], width: float, height: float)
             )
 
         if box.children:
-            toggle_x = box.x + box.width - 2
+            toggle_x = box.x - 2 if box.side == "left" else box.x + box.width + 2
             toggle_y = box.center_y
             node_parts.append(
                 f'<g class="collapse-control" data-target="{box.node_id}" '
                 f'data-branch="{box.branch_index if box.branch_index is not None else "root"}" '
+                f'data-side="{box.side}" '
                 f'data-ancestors="{esc(" ".join(box.ancestor_ids))}" '
                 f'role="button" aria-label="折叠分支" tabindex="0" '
                 f'style="--branch-color:{style["base"]}">'
@@ -604,9 +678,9 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
       let svgWidth = {width:.0f};
       let svgHeight = {height:.0f};
       const collapsed = new Set();
-      const horizontalGap = 108;
-      const verticalGap = 22;
-      const padding = 58;
+      const horizontalGap = 70;
+      const verticalGap = 20;
+      const padding = 46;
       let scale = 1, tx = 0, ty = 0, fitScale = 1;
       let dragging = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
       const nodeModels = new Map();
@@ -622,6 +696,7 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
           parentId: element.dataset.parentId || null,
           depth: Number(element.dataset.depth),
           branch: element.dataset.branch,
+          side: element.dataset.side || 'root',
           width: Number(element.dataset.width),
           height: Number(element.dataset.height),
           originX: Number(element.dataset.x),
@@ -648,7 +723,7 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
         return {{
           x: Number(rootNode.dataset.layoutX || rootNode.dataset.x || 0),
           y: Number(rootNode.dataset.layoutY || rootNode.dataset.y || 0),
-          w: Number(rootNode.dataset.width || 380),
+          w: Number(rootNode.dataset.width || 330),
           h: Number(rootNode.dataset.height || 100)
         }};
       }}
@@ -677,17 +752,54 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
           return model;
         }}
 
-        function place(model, x, subtreeTop) {{
+        function place(model, x, subtreeTop, side) {{
           model.finalX = x;
           model.finalY = subtreeTop + model.localCenter - model.height / 2;
           const children = collapsed.has(model.id) ? [] : model.children;
           children.forEach((child, index) => {{
-            place(child, x + model.width + horizontalGap, subtreeTop + model.childOffsets[index]);
+            const childX = side === 'left'
+              ? x - horizontalGap - child.width
+              : x + model.width + horizontalGap;
+            place(child, childX, subtreeTop + model.childOffsets[index], side);
           }});
         }}
 
-        compute(rootModel);
-        place(rootModel, padding, padding);
+        const visibleBranches = collapsed.has(rootModel.id) ? [] : rootModel.children;
+        visibleBranches.forEach(compute);
+        const bySide = {{
+          right: visibleBranches.filter(model => model.side === 'right'),
+          left: visibleBranches.filter(model => model.side === 'left')
+        }};
+        const totals = {{}};
+        Object.keys(bySide).forEach(side => {{
+          totals[side] = bySide[side].reduce((sum, model) => sum + model.subtreeHeight, 0)
+            + verticalGap * Math.max(0, bySide[side].length - 1);
+        }});
+        const maxSpan = Math.max(rootModel.height, totals.right, totals.left);
+        const rootCenterY = padding + maxSpan / 2;
+        rootModel.finalX = 0;
+        rootModel.finalY = rootCenterY - rootModel.height / 2;
+
+        Object.keys(bySide).forEach(side => {{
+          const direction = side === 'left' ? -1 : 1;
+          let offset = 0;
+          const top = rootCenterY - totals[side] / 2;
+          bySide[side].forEach(branch => {{
+            const branchX = direction < 0
+              ? rootModel.finalX - horizontalGap - branch.width
+              : rootModel.finalX + rootModel.width + horizontalGap;
+            place(branch, branchX, top + offset, side);
+            offset += branch.subtreeHeight + verticalGap;
+          }});
+        }});
+
+        const visibleModels = Array.from(nodeModels.values()).filter(
+          model => !model.element.classList.contains('is-hidden')
+        );
+        const minX = Math.min(...visibleModels.map(model => model.finalX));
+        const shiftX = padding - minX;
+        visibleModels.forEach(model => {{ model.finalX += shiftX; }});
+
         let maxX = 0;
         let maxY = 0;
         nodeModels.forEach(model => {{
@@ -707,14 +819,16 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
           const source = nodeModels.get(edge.dataset.source);
           const target = nodeModels.get(edge.dataset.target);
           if (!source || !target) return;
-          const x1 = source.finalX + source.width;
+          const goesLeft = target.finalX < source.finalX;
+          const x1 = goesLeft ? source.finalX : source.finalX + source.width;
           const y1 = source.finalY + source.height / 2;
-          const x2 = target.finalX;
+          const x2 = goesLeft ? target.finalX + target.width : target.finalX;
           const y2 = target.finalY + target.height / 2;
-          const control = Math.max(38, (x2 - x1) * 0.48);
+          const control = Math.max(38, Math.abs(x2 - x1) * 0.48);
+          const controlOffset = goesLeft ? -control : control;
           edge.setAttribute(
             'd',
-            `M ${{x1}} ${{y1}} C ${{x1 + control}} ${{y1}}, ${{x2 - control}} ${{y2}}, ${{x2}} ${{y2}}`
+            `M ${{x1}} ${{y1}} C ${{x1 + controlOffset}} ${{y1}}, ${{x2 - controlOffset}} ${{y2}}, ${{x2}} ${{y2}}`
           );
         }});
 
@@ -764,18 +878,16 @@ def render_html(svg: str, analysis: dict[str, Any], width: float, height: float)
         const availableH = Math.max(200, viewport.clientHeight - 36);
         fitScale = Math.min(1, availableW / svgWidth, availableH / svgHeight);
         const narrow = viewport.clientWidth < 600;
-        scale = Math.min(1, Math.max(narrow ? 0.56 : 0.72, fitScale));
-        const box = rootBox();
-        tx = (narrow ? 18 : Math.max(26, viewport.clientWidth * 0.08)) - box.x * scale;
-        ty = viewport.clientHeight / 2 - (box.y + box.h / 2) * scale;
+        scale = Math.min(1, Math.max(narrow ? 0.50 : 0.58, fitScale));
+        tx = (viewport.clientWidth - svgWidth * scale) / 2;
+        ty = (viewport.clientHeight - svgHeight * scale) / 2;
         apply();
       }}
 
       function actualSize() {{
-        const box = rootBox();
         scale = 1;
-        tx = 44 - box.x;
-        ty = viewport.clientHeight / 2 - (box.y + box.h / 2);
+        tx = (viewport.clientWidth - svgWidth) / 2;
+        ty = (viewport.clientHeight - svgHeight) / 2;
         apply();
       }}
 

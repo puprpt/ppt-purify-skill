@@ -56,6 +56,13 @@ SLATE = "475569"
 LIGHT_BLUE = "EAF2FF"
 LIGHT_GRAY = "F1F5F9"
 BORDER = "CBD5E1"
+SECTION_THEMES = [
+    {"accent": "2563EB", "soft": "EFF6FF", "tint": "DBEAFE"},
+    {"accent": "0F766E", "soft": "F0FDFA", "tint": "CCFBF1"},
+    {"accent": "B45309", "soft": "FFF7ED", "tint": "FFEDD5"},
+    {"accent": "BE123C", "soft": "FFF1F2", "tint": "FFE4E6"},
+    {"accent": "6D28D9", "soft": "F5F3FF", "tint": "EDE9FE"},
+]
 
 
 def safe_text(value: Any) -> str:
@@ -340,8 +347,142 @@ def add_table(
     return table
 
 
+def add_kpi_dashboard(document: Document, analysis: dict[str, Any]) -> None:
+    facts = analysis.get("critical_facts", [])
+    if not facts:
+        return
+    selected = facts[:8]
+    if len(selected) <= 4:
+        columns = len(selected)
+    elif len(selected) <= 6:
+        columns = 3
+    else:
+        columns = 4
+    row_count = (len(selected) + columns - 1) // columns
+    table = document.add_table(rows=row_count, cols=columns)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    set_table_borders(table, color="D9E2EC", size="5")
+    card_width = 16.0 / columns
+    for index, item in enumerate(selected):
+        row_index, column_index = divmod(index, columns)
+        cell = table.cell(row_index, column_index)
+        cell.width = Cm(card_width)
+        theme = SECTION_THEMES[index % len(SECTION_THEMES)]
+        set_cell_shading(cell, theme["soft"])
+        set_cell_margins(cell, top=145, bottom=145, start=150, end=150)
+        cell.text = ""
+        label = cell.paragraphs[0]
+        label.paragraph_format.space_after = Pt(4)
+        label_run = label.add_run(safe_text(item.get("label")))
+        set_run_font(label_run, size=7.8, bold=True, color=theme["accent"])
+        value = cell.add_paragraph()
+        value.paragraph_format.space_after = Pt(4)
+        value_run = value.add_run(safe_text(item.get("value")))
+        set_run_font(value_run, size=13.2, bold=True, color="0F172A")
+        source = cell.add_paragraph()
+        source.paragraph_format.space_after = Pt(0)
+        source_run = source.add_run(format_source_pages(item.get("source_slides")) or "来源未标注")
+        set_run_font(source_run, size=7.2, color=theme["accent"])
+
+    for index in range(len(selected), row_count * columns):
+        _, column_index = divmod(index, columns)
+        row_index = index // columns
+        cell = table.cell(row_index, column_index)
+        cell.text = ""
+        set_cell_shading(cell, "FFFFFF")
+    document.add_paragraph().paragraph_format.space_after = Pt(0)
+
+
+def add_section_band(
+    document: Document,
+    number: int,
+    central_message: str,
+    refs: Any,
+) -> None:
+    theme = SECTION_THEMES[(number - 1) % len(SECTION_THEMES)]
+    table = document.add_table(rows=1, cols=1)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = True
+    set_table_borders(table, color=theme["tint"], size="10")
+    cell = table.cell(0, 0)
+    set_cell_shading(cell, theme["soft"])
+    set_cell_margins(cell, top=135, bottom=135, start=165, end=165)
+    cell.text = ""
+    kicker = cell.paragraphs[0]
+    kicker.paragraph_format.space_after = Pt(3)
+    kicker_run = kicker.add_run(f"SECTION {number:02d}")
+    set_run_font(kicker_run, size=7.5, bold=True, color=theme["accent"])
+    message = cell.add_paragraph()
+    message.paragraph_format.space_after = Pt(0)
+    message_run = message.add_run(safe_text(central_message))
+    set_run_font(message_run, size=11.2, bold=True, color="0F172A")
+    add_source_run(message, refs)
+    document.add_paragraph().paragraph_format.space_after = Pt(0)
+
+
+def add_logic_flow(document: Document, steps: list[dict[str, Any]]) -> bool:
+    if not 2 <= len(steps) <= 4:
+        return False
+    columns = len(steps) * 2 - 1
+    widths: list[float] = []
+    for index in range(columns):
+        widths.append(0.5 if index % 2 == 1 else (15.8 - 0.5 * (len(steps) - 1)) / len(steps))
+    table = document.add_table(rows=1, cols=columns)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    set_table_borders(table, color="FFFFFF", size="0")
+    for index, item in enumerate(steps):
+        theme = SECTION_THEMES[index % len(SECTION_THEMES)]
+        cell = table.cell(0, index * 2)
+        cell.width = Cm(widths[index * 2])
+        set_cell_shading(cell, theme["soft"])
+        set_cell_margins(cell, top=120, bottom=120, start=120, end=120)
+        cell.text = ""
+        kicker = cell.paragraphs[0]
+        kicker.paragraph_format.space_after = Pt(2)
+        kicker_run = kicker.add_run(f"STEP {item.get('step', index + 1)}")
+        set_run_font(kicker_run, size=7.3, bold=True, color=theme["accent"])
+        title = cell.add_paragraph()
+        title.paragraph_format.space_after = Pt(3)
+        title_run = title.add_run(safe_text(item.get("label")))
+        set_run_font(title_run, size=11.2, bold=True, color="0F172A")
+        body = cell.add_paragraph()
+        body.paragraph_format.space_after = Pt(2)
+        body_run = body.add_run(safe_text(item.get("message")))
+        set_run_font(body_run, size=8.3, color="334155")
+        source = cell.add_paragraph()
+        source.paragraph_format.space_after = Pt(0)
+        source_run = source.add_run(format_source_pages(item.get("source_slides")))
+        set_run_font(source_run, size=7.1, bold=True, color=theme["accent"])
+        if index < len(steps) - 1:
+            arrow = table.cell(0, index * 2 + 1)
+            arrow.width = Cm(widths[index * 2 + 1])
+            arrow.text = ""
+            arrow.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            arrow_paragraph = arrow.paragraphs[0]
+            arrow_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            arrow_run = arrow_paragraph.add_run("→")
+            set_run_font(arrow_run, size=15, bold=True, color=theme["accent"])
+    document.add_paragraph().paragraph_format.space_after = Pt(0)
+    return True
+
+
 def add_cover(document: Document, analysis: dict[str, Any]) -> None:
     meta = analysis["meta"]
+    deck_type = {
+        "review": "经营复盘",
+        "strategy": "战略分析",
+        "research": "研究简报",
+        "training": "培训材料",
+        "proposal": "方案建议",
+        "report": "分析报告",
+    }.get(meta.get("deck_type"), "演示文稿")
+    kicker = document.add_paragraph()
+    kicker.paragraph_format.space_after = Pt(5)
+    kicker_run = kicker.add_run(f"{deck_type}  /  决策摘要")
+    set_run_font(kicker_run, size=8.5, bold=True, color=BLUE)
+
     title = document.add_paragraph(style="Title")
     run = title.add_run(f"{safe_text(meta.get('title'))} 逻辑总结")
     set_run_font(run, size=24, bold=True, color="000000")
@@ -382,6 +523,8 @@ def add_logic_spine(document: Document, analysis: dict[str, Any]) -> None:
     if not steps:
         return
     add_heading(document, "逻辑主线", 1)
+    if add_logic_flow(document, steps):
+        return
     rows = []
     for item in steps:
         rows.append(
@@ -408,9 +551,9 @@ def add_sections(document: Document, analysis: dict[str, Any]) -> None:
     for section_index, section in enumerate(analysis.get("sections", []), start=1):
         number = section.get("number", section_index)
         add_heading(document, f"{number}. {safe_text(section.get('title'))}", 2)
-        add_callout(
+        add_section_band(
             document,
-            "本节结论",
+            int(number),
             section.get("central_message", ""),
             section.get("source_slides"),
         )
@@ -607,6 +750,9 @@ def create_word_document(
     document.core_properties.comments = "Source-grounded summary generated from presentation evidence."
 
     add_cover(document, analysis)
+    if analysis.get("critical_facts"):
+        add_heading(document, "关键数据速览", 1)
+        add_kpi_dashboard(document, analysis)
     add_summary(document, analysis)
     add_logic_spine(document, analysis)
     add_sections(document, analysis)
@@ -722,6 +868,10 @@ def main() -> int:
         "docx_reopened": True,
         "docx_paragraph_count": len(reopened.paragraphs),
         "docx_table_count": len(reopened.tables),
+        "docx_has_visual_summary": all(
+            marker in word_text
+            for marker in ("关键数据速览", "逻辑主线", "SECTION 01")
+        ),
         "critical_values_missing_from_docx": missing_values,
         "svg_parsed": svg_path.stat().st_size > 0,
         "drawio_parsed": drawio_path.stat().st_size > 0,
@@ -741,6 +891,7 @@ def main() -> int:
     valid_render = (
         checks["docx_paragraph_count"] > 10
         and checks["docx_table_count"] >= 2
+        and checks["docx_has_visual_summary"]
         and not missing_values
         and checks["svg_parsed"]
         and checks["drawio_parsed"]

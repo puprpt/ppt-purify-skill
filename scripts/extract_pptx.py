@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract slide-level evidence from a .pptx deck."""
+"""从 .ppt/.pptx 中提取逐页证据。旧版 .ppt 会在后台转换为 .pptx。"""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from typing import Any
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.oxml.ns import qn
+
+from prepare_presentation import prepare_presentation
 
 
 def safe_text(value: Any) -> str:
@@ -367,6 +369,13 @@ def write_evidence_markdown(evidence: dict[str, Any], path: Path) -> None:
         f"- Extracted: {evidence['extracted_at']}",
         "",
     ]
+    conversion = evidence.get("conversion", {})
+    if conversion.get("method"):
+        lines.append(f"- Conversion: {conversion['method']}")
+    if evidence.get("legacy_warning"):
+        lines.append(f"> {evidence['legacy_warning']}")
+    if conversion or evidence.get("legacy_warning"):
+        lines.append("")
 
     for slide in evidence["slides"]:
         lines.append(f"## Slide {slide['slide']}: {slide['title'] or '(untitled)'}")
@@ -461,32 +470,73 @@ def write_evidence_markdown(evidence: dict[str, Any], path: Path) -> None:
 
 
 def extract(input_path: Path, out_dir: Path) -> dict[str, Any]:
-    if input_path.suffix.lower() != ".pptx":
-        raise ValueError("仅支持 .pptx。旧版 .ppt 请先转换为 .pptx。")
+    input_path = input_path.expanduser().resolve()
+    if input_path.suffix.lower() not in {".ppt", ".pptx"}:
+        raise ValueError("仅支持 .ppt 和 .pptx 文件。")
     if not input_path.is_file():
         raise FileNotFoundError(f"找不到演示文稿：{input_path}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     images_dir = out_dir / "images"
-    presentation = Presentation(str(input_path))
-    slides = [
-        extract_slide(slide, index, images_dir)
-        for index, slide in enumerate(presentation.slides, start=1)
-    ]
-
-    core = presentation.core_properties
-    evidence: dict[str, Any] = {
-        "schema_version": "1.0",
-        "source_file": str(input_path.resolve()),
-        "extracted_at": datetime.now(timezone.utc).isoformat(),
-        "metadata": {
+    legacy_warning = ""
+    try:
+        prepared = prepare_presentation(input_path, out_dir / "converted")
+        working_path = Path(prepared["working_file"])
+        presentation = Presentation(str(working_path))
+        slides = [
+            extract_slide(slide, index, images_dir)
+            for index, slide in enumerate(presentation.slides, start=1)
+        ]
+        core = presentation.core_properties
+        metadata = {
             "title": safe_text(core.title),
             "subject": safe_text(core.subject),
             "author": safe_text(core.author),
             "keywords": safe_text(core.keywords),
             "created": core.created.isoformat() if core.created else None,
             "modified": core.modified.isoformat() if core.modified else None,
-        },
+        }
+        conversion = {
+            "converted": prepared["converted"],
+            "method": prepared["conversion_method"],
+            "legacy_mode": False,
+        }
+    except Exception as conversion_error:
+        if input_path.suffix.lower() != ".ppt":
+            raise
+        from legacy_ppt import extract_legacy_ppt
+
+        legacy = extract_legacy_ppt(input_path)
+        slides = legacy["slides"]
+        working_path = input_path
+        metadata = {
+            "title": input_path.stem,
+            "subject": "",
+            "author": "",
+            "keywords": "",
+            "created": None,
+            "modified": None,
+        }
+        conversion = {
+            "converted": False,
+            "method": "旧版 PPT 纯 Python 文本回退",
+            "legacy_mode": True,
+            "legacy_slide_containers": legacy["legacy_slide_containers"],
+            "conversion_error": str(conversion_error).strip()[:1200],
+        }
+        legacy_warning = (
+            "旧版 .ppt 的无界面转换不可用，已使用纯 Python 文本回退。"
+            "文本可用于总结，但图片、图表和精确版式仍需原文件复核。"
+        )
+
+    evidence: dict[str, Any] = {
+        "schema_version": "1.0",
+        "source_file": str(input_path),
+        "working_file": str(working_path),
+        "conversion": conversion,
+        "legacy_warning": legacy_warning,
+        "extracted_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": metadata,
         "stats": {
             "slide_count": len(slides),
             "text_character_count": sum(
@@ -508,9 +558,9 @@ def extract(input_path: Path, out_dir: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="从 PPTX 中提取文字、表格、图表、备注和图片元数据。"
+        description="从 PPT/PPTX 中提取文字、表格、图表、备注和图片元数据。"
     )
-    parser.add_argument("input", type=Path, help=".pptx 文件路径")
+    parser.add_argument("input", type=Path, help=".ppt 或 .pptx 文件路径")
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -535,6 +585,9 @@ def main() -> int:
     write_evidence_markdown(evidence, markdown_path)
     manifest = {
         "source_file": evidence["source_file"],
+        "working_file": evidence["working_file"],
+        "conversion": evidence["conversion"],
+        "legacy_warning": evidence.get("legacy_warning", ""),
         "extracted_at": evidence["extracted_at"],
         "stats": evidence["stats"],
         "files": {
@@ -552,11 +605,16 @@ def main() -> int:
     print(f"结构化证据：{evidence_path.resolve()}")
     print(f"逐页复核文本：{markdown_path.resolve()}")
     if evidence["stats"]["visual_review_required_slides"]:
-        slides = ", ".join(
-            str(number)
-            for number in evidence["stats"]["visual_review_required_slides"]
-        )
-        print(f"需要视觉复核的页面：{slides}")
+        review_slides = evidence["stats"]["visual_review_required_slides"]
+        if len(review_slides) <= 12:
+            slides = ", ".join(str(number) for number in review_slides)
+            print(f"需要视觉复核的页面：{slides}")
+        else:
+            preview = ", ".join(str(number) for number in review_slides[:8])
+            print(
+                f"需要视觉复核的页面共 {len(review_slides)} 页："
+                f"{preview} 等"
+            )
     return 0
 
 
