@@ -1,19 +1,34 @@
 # PPT 逻辑总结与思维导图
 
-一个面向 VS Code、Codex、GitHub Copilot 和 Claude Code 的 Agent Skill。把 PPT/PPTX 转换成有逻辑、可追溯的中文 Word 总结，并生成清晰、美观、可交互的思维导图。
+一个面向 VS Code、Codex、GitHub Copilot 和 Claude Code 的 Agent Skill。它不逐页复述 PPT，而是先提取逐页证据，再把内容按结论、因果链和行动重组成一份有逻辑、可追溯的中文 Word 总结，并生成清晰、美观、可交互的思维导图。
+
+- **内部可追溯**：每项事实、数据和思维导图节点都在分析数据中保留来源页，可回溯到原幻灯片。
+- **成稿干净**：最终 Word 与思维导图不堆叠页码、受众标签或覆盖附录，第一页即可读懂结论。
 
 ![思维导图界面预览](assets/mindmap-preview.svg)
 
 > 预览使用示例数据，展示分支配色、卡片层级、展开折叠和交互式缩放效果。
+
+![Word 版式预览](assets/word-preview.png)
+
+> Word 采用杂志式留白、少量暖色强调和无竖线表格，第一页用于快速获取结论与关键数据。
+
+## 快速开始
+
+1. **放置 Skill**：把本文件夹放入 `.claude/skills/`、`.codex/skills/` 或 `.github/skills/` 对应的项目目录（见下文「安装」）。
+2. **安装依赖**：`python -m pip install -r requirements.txt`，需要 Python 3.10 或更高。
+3. **调用**：把 PPT 路径交给代理，例如「使用 $ppt-summary-mindmap 处理 C:\path\deck.pptx」。
+
+一次运行即可得到 Word 总结和多格式思维导图，成品清单见下文「输出文件」。
 
 ## 主要能力
 
 - 按页提取文字、表格、图表、演讲者备注、图片和图片元数据
 - 同时支持 `.pptx` 和旧版 `.ppt`；优先无界面转换，转换不可用时自动回退到纯 Python 文本解析
 - 按结论、主题、因果链、流程和行动重新组织内容，而不是逐页复述
-- 每项事实、数据和思维导图节点都保留来源页码
+- 每项事实、数据和思维导图节点都在分析数据中保留来源，成稿正文不堆叠页码
 - 自动检查缺页、越界页码、未覆盖的实质内容和未解决的可视化页面
-- 生成结构完整的中文 Word 总结，并加入关键数据卡片、彩色逻辑流程和章节色带
+- 生成杂志式中文 Word 总结：第一页快速读懂，正文使用克制配色、清晰层级和无竖线表格
 - 同时生成可编辑的 draw.io、SVG、HTML 和 Mermaid 思维导图
 - HTML 思维导图采用中心主题与左右两翼的平衡布局
 - 支持分支折叠、悬停聚焦、拖动、滚轮缩放、显示全部和实际大小
@@ -24,16 +39,16 @@
 
 运行一次完整流程后，通常会得到：
 
-```text
-<名称>_总结.docx
-<名称>_思维导图.drawio
-<名称>_思维导图.svg
-<名称>_思维导图.html
-<名称>_思维导图.md
-<名称>_分析数据.json
-manifest.json
-render-validation.json
-```
+| 文件 | 用途 |
+|------|------|
+| `<名称>_总结.docx` | 杂志式中文 Word 总结，第一页快速读懂结论 |
+| `<名称>_思维导图.drawio` | 可编辑的思维导图源文件 |
+| `<名称>_思维导图.svg` | 静态矢量图，便于嵌入文档 |
+| `<名称>_思维导图.html` | 可交互网页版：折叠、缩放、拖动 |
+| `<名称>_思维导图.md` | Mermaid 文本，可粘贴到支持 Mermaid 的编辑器 |
+| `<名称>_分析数据.json` | 结构化分析，含来源页与覆盖审计（内部核验用） |
+| `manifest.json` | 本次输出的清单 |
+| `render-validation.json` | 渲染与解析校验结果 |
 
 ## 安装
 
@@ -110,9 +125,11 @@ ppt-summary-mindmap/
 |-- agents/
 |   `-- openai.yaml
 |-- assets/
-|   `-- mindmap-preview.svg
+|   |-- mindmap-preview.svg
+|   `-- word-preview.png
 |-- references/
 |   |-- content-schema.md
+|   |-- document-style.md
 |   `-- quality-checklist.md
 `-- scripts/
     |-- prepare_presentation.py

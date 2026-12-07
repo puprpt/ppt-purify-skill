@@ -39,7 +39,7 @@ python scripts\build_deliverables.py --help
 ```text
 使用 $ppt-summary-mindmap 处理 C:\path\deck.ppt 或 deck.pptx。
 生成详细、准确、中文的 Word 总结和清晰美观的思维导图。
-保留原始数字和统计口径，所有结论标注来源页，并校验是否覆盖全部幻灯片。
+保留原始数字和统计口径，分析数据中保留来源页，但 Word 成稿不要显示来源页码、受众、分类标签或逐页附录。
 不要控制鼠标、键盘或打开 Office 窗口；只在后台读写文件。
 ```
 

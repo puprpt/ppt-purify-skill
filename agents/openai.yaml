@@ -2,4 +2,4 @@ interface:
   display_name: "PPT 逻辑总结与思维导图"
   short_description: "从 PPT 提取证据，生成 Word 总结与思维导图"
   brand_color: "#2563EB"
-  default_prompt: "使用 $ppt-summary-mindmap 在后台读取这份 PPT/PPTX，生成严谨完整的 Word 总结和左右平衡思维导图。"
+  default_prompt: "使用 $ppt-summary-mindmap 在后台读取这份 PPT/PPTX，生成第一页快速读懂、正文简洁自然的 Word 总结和左右平衡思维导图。"

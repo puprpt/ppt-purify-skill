@@ -75,32 +75,6 @@ def safe_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
-def format_source_pages(refs: Any) -> str:
-    """将页码列表压缩为便于阅读的中文页码表达。"""
-    if not isinstance(refs, list):
-        return ""
-    numbers = sorted(
-        {ref for ref in refs if isinstance(ref, int) and not isinstance(ref, bool)}
-    )
-    if not numbers:
-        return ""
-    groups: list[list[int]] = []
-    for number in numbers:
-        if not groups or number != groups[-1][-1] + 1:
-            groups.append([number])
-        else:
-            groups[-1].append(number)
-    parts: list[str] = []
-    for group in groups:
-        if len(group) == 1:
-            parts.append(str(group[0]))
-        elif len(group) == 2:
-            parts.append(f"{group[0]}、{group[1]}")
-        else:
-            parts.append(f"{group[0]}-{group[-1]}")
-    return f"第{'、'.join(parts)}页"
-
-
 def char_units(char: str) -> int:
     if char == "\t":
         return 4
@@ -152,7 +126,6 @@ class NodeBox:
     ancestor_ids: list[str]
     label_lines: list[str]
     note_lines: list[str]
-    source_text: str
     width: float
     height: float
     children: list["NodeBox"] = field(default_factory=list)
@@ -187,8 +160,6 @@ def make_node(
 
     label = safe_text(data.get("title") if depth == 0 else data.get("label"))
     note = safe_text(data.get("note")) if depth > 0 else ""
-    source_text = format_source_pages(data.get("source_slides"))
-
     if depth == 0:
         label_lines = clipped_lines(label, 21, 3)
         width = 330.0
@@ -204,8 +175,6 @@ def make_node(
     content_height = 18 + len(label_lines) * label_line_height
     if note_lines:
         content_height += 5 + len(note_lines) * 17
-    if source_text:
-        content_height += 17
     content_height += 14
     height = max(78.0, min(202.0, content_height))
 
@@ -219,7 +188,6 @@ def make_node(
         ancestor_ids=list(ancestor_ids or []),
         label_lines=label_lines,
         note_lines=note_lines,
-        source_text=source_text,
         width=width,
         height=height,
     )
@@ -459,8 +427,6 @@ def render_svg(root: NodeBox, boxes: list[NodeBox], width: float, height: float)
         note = safe_text(box.data.get("note"))
         if note:
             tooltip += f" - {note}"
-        if box.source_text:
-            tooltip += f" - {box.source_text}"
         shadow = ' filter="url(#soft-shadow)"' if box.depth <= 1 else ""
         node_parts.append(
             f'<g class="node depth-{box.depth}" data-node-id="{box.node_id}" '
@@ -512,19 +478,6 @@ def render_svg(root: NodeBox, boxes: list[NodeBox], width: float, height: float)
                     weight=400,
                 )
             )
-        if box.source_text:
-            text_y += len(box.note_lines) * 17 + 4
-            node_parts.append(
-                svg_text(
-                    text_x,
-                    text_y + 11,
-                    box.source_text,
-                    "node-source",
-                    fill="#BFDBFE" if box.depth == 1 else style["base"],
-                    weight=600,
-                )
-            )
-
         if box.children:
             toggle_x = box.x - 2 if box.side == "left" else box.x + box.width + 2
             toggle_y = box.center_y
@@ -1044,11 +997,6 @@ def drawio_label(node: NodeBox) -> str:
         parts.append(
             f'<font color="#475569" style="font-size:11px">{esc(note)}</font>'
         )
-    if node.source_text:
-        color = "#DBEAFE" if node.depth == 1 else node_style(node)["base"]
-        parts.append(
-            f'<font color="{color}" style="font-size:10px">{esc(node.source_text)}</font>'
-        )
     return "<br>".join(parts)
 
 
@@ -1136,9 +1084,6 @@ def render_mermaid(analysis: dict[str, Any]) -> str:
         nonlocal counter
         counter += 1
         label = sanitize_mermaid(safe_text(node.get("label")) or "(未命名)")
-        sources = format_source_pages(node.get("source_slides"))
-        if sources:
-            label += f"（{sources}）"
         indent = "  " * level
         lines.append(f'{indent}n{counter}["{label}"]')
         children = node.get("children", [])
